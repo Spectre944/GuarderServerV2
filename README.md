@@ -44,7 +44,7 @@
 
 6. **HTTPS: OpenSSL и сертификат.**
 
-   - civetweb загружает OpenSSL при запуске из DLL. Положите рядом с `gusard.exe` файлы `libssl-3-x64.dll` и `libcrypto-3-x64.dll` из OpenSSL **3.x** для Windows x64 (например, сборка «Win64 OpenSSL v3 Light»; DLL лежат в её папке `bin`). OpenSSL 4 не подойдёт: у его DLL другие имена.
+   - civetweb загружает OpenSSL при запуске из DLL. Положите рядом с `gusard.exe` файлы `libssl-3-x64.dll` и `libcrypto-3-x64.dll` из OpenSSL **3.x** для Windows x64 (например, сборка «Win64 OpenSSL v3 Light»; DLL лежат в её папке `bin`). OpenSSL 4 не подойдёт: у его DLL другие имена. Сервер загружает эти две DLL по полному пути из своей папки ещё до подключения к БД, поэтому копии OpenSSL в `System32` и в папке драйвера MySQL ODBC ему не мешают; версию OpenSSL он пишет в журнал при запуске.
    - Сертификат и закрытый ключ — в одном файле PEM, путь в `ssl_path`. Для проверки в своей сети подойдёт самоподписанный (командой из той же установки OpenSSL):
 
      ```
