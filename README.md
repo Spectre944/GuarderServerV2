@@ -42,7 +42,24 @@
    | `login_max_failures`, `login_lock_min` | Блокировка входа после неудачных попыток |
    | `device_timezone` | Часовой пояс времени в событиях прибора |
 
-6. **Пароль первого администратора.** В схеме есть пользователь `admin` без пароля, войти под ним нельзя, пока пароль не задан:
+6. **HTTPS: OpenSSL и сертификат.**
+
+   - civetweb загружает OpenSSL при запуске из DLL. Положите рядом с `gusard.exe` файлы `libssl-3-x64.dll` и `libcrypto-3-x64.dll` из OpenSSL **3.x** для Windows x64 (например, сборка «Win64 OpenSSL v3 Light»; DLL лежат в её папке `bin`). OpenSSL 4 не подойдёт: у его DLL другие имена.
+   - Сертификат и закрытый ключ — в одном файле PEM, путь в `ssl_path`. Для проверки в своей сети подойдёт самоподписанный (командой из той же установки OpenSSL):
+
+     ```
+     openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=guarder" -keyout key.pem -out cert.pem
+     copy /b cert.pem + key.pem C:\guarder\server.pem
+     del key.pem
+     ```
+
+     Для работы через интернет нужен настоящий сертификат на имя сервера.
+   - Для первой проверки без HTTPS можно временно поставить `"ports": "8080"`. Наружу этот порт не открывать.
+   - Папки из `web_root` и для журналов (`C:\guarder\www`, `C:\guarder\logs`) создайте заранее.
+
+   Если сервер не запускается, причина — в строке `cannot start HTTP server: …` журнала: `cannot load libssl-3-x64.dll` — нет DLL; `Error initializing SSL context` — файл PEM не тот или в нём нет ключа; `Failed to setup server ports` — порт занят.
+
+7. **Пароль первого администратора.** В схеме есть пользователь `admin` без пароля, войти под ним нельзя, пока пароль не задан:
 
    ```
    gusard.exe --set-password admin
@@ -50,7 +67,7 @@
 
    Этой же командой можно сбросить пароль любому пользователю.
 
-7. **Запуск:** `gusard.exe` (или `gusard.exe --config <путь>`). Остановка — Ctrl+C. Запуск службой Windows — шаг 5 плана.
+8. **Запуск:** `gusard.exe` (или `gusard.exe --config <путь>`). Остановка — Ctrl+C. Запуск службой Windows — шаг 5 плана.
 
 ## Сборка для проверки под Linux
 

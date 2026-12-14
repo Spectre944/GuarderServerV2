@@ -11,6 +11,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -155,6 +156,27 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // Проверки до запуска civetweb: он сообщает об ошибке одной строкой, и не всегда понятно, о какой.
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        bool tls = g_cfg.ports.find('s') != std::string::npos;
+        if (tls && !fs::is_regular_file(g_cfg.ssl_path, ec))
+        {
+            applog::error("certificate file not found: " + g_cfg.ssl_path +
+                          " (ssl_path in config; certificate and private key in one PEM file)");
+            return 1;
+        }
+        if (!g_cfg.web_root.empty() && !fs::is_directory(g_cfg.web_root, ec))
+            applog::warn("web_root folder does not exist, Viewer will not be served: " + g_cfg.web_root);
+        if (!g_cfg.error_log_file.empty())
+        {
+            fs::path dir = fs::path(g_cfg.error_log_file).parent_path();
+            if (!dir.empty() && !fs::is_directory(dir, ec))
+                applog::warn("folder for error_log_file does not exist, civetweb errors will be lost: " + dir.string());
+        }
+    }
+
     std::string threads = std::to_string(g_cfg.num_threads);
     std::vector<const char*> options = {
         "listening_ports", g_cfg.ports.c_str(),
@@ -181,10 +203,23 @@ int main(int argc, char* argv[])
     mg_init_library(MG_FEATURES_TLS);
     mg_callbacks callbacks;
     std::memset(&callbacks, 0, sizeof(callbacks));
-    mg_context* ctx = mg_start(&callbacks, nullptr, options.data());
+    char start_err[512] = {0};
+    mg_error_data err_data;
+    std::memset(&err_data, 0, sizeof(err_data));
+    err_data.text = start_err;
+    err_data.text_buffer_size = sizeof(start_err);
+    mg_init_data init;
+    std::memset(&init, 0, sizeof(init));
+    init.callbacks = &callbacks;
+    init.configuration_options = options.data();
+    mg_context* ctx = mg_start2(&init, &err_data);
     if (!ctx)
     {
-        applog::error("cannot start HTTP server (port busy or bad certificate?)");
+        std::string why = start_err[0] ? start_err : "unknown reason";
+        applog::error("cannot start HTTP server: " + why);
+        if (why.find("cannot load") != std::string::npos)
+            applog::error("OpenSSL DLLs are needed next to gusard.exe: libssl-3-x64.dll and libcrypto-3-x64.dll "
+                          "(OpenSSL 3.x for Windows x64)");
         return 1;
     }
     register_routes(ctx);
