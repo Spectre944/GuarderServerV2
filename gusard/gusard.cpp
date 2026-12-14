@@ -125,6 +125,14 @@ static bool preload_openssl()
     {
         std::filesystem::path full = dir / name;
         std::string shown = full.string();
+        if (HMODULE already = GetModuleHandleW(name))
+        {
+            wchar_t p[MAX_PATH];
+            std::error_code ec;
+            if (GetModuleFileNameW(already, p, MAX_PATH) &&
+                !std::filesystem::equivalent(std::filesystem::path(p), full, ec))
+                applog::warn("another copy of OpenSSL is already loaded: " + std::filesystem::path(p).string());
+        }
         if (!std::filesystem::is_regular_file(full))
         {
             applog::error("OpenSSL DLL not found next to gusard.exe: " + shown +
@@ -184,6 +192,13 @@ int main(int argc, char* argv[])
 
     applog::open(g_cfg.app_log_file);
     applog::info("gusard starting, config " + config_path);
+
+#ifdef _WIN32
+    // До подключения к БД: драйвер MySQL ODBC тоже использует OpenSSL и иначе первым загрузит
+    // свою libcrypto-3-x64.dll другой версии, а наша libssl потом свяжется с ней и не загрузится.
+    if (g_cfg.ports.find('s') != std::string::npos && !preload_openssl())
+        return 1;
+#endif
 
     g_db.init(g_cfg.dsn, g_cfg.db_pool_size);
     try
@@ -252,10 +267,6 @@ int main(int argc, char* argv[])
     }
     options.push_back(nullptr);
 
-#ifdef _WIN32
-    if (g_cfg.ports.find('s') != std::string::npos && !preload_openssl())
-        return 1;
-#endif
     mg_init_library(MG_FEATURES_TLS);
     mg_callbacks callbacks;
     std::memset(&callbacks, 0, sizeof(callbacks));
