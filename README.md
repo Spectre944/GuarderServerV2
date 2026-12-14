@@ -1,0 +1,85 @@
+# gusard — сервер Guarder
+
+Сервер принимает данные с приборов Guarder (через Android-приложение и Admin-Panel), хранит их в MySQL и отдаёт Admin-Panel и Guarder Viewer. Полное описание: документ «Guarder Server — описание работы сервера и схемы».
+
+Состояние: шаг 1 плана работ — каркас сервера, вход и токены, пользователи, приборы, список сессий. Выдача прибора, приём данных и Viewer — следующие шаги.
+
+## Установка (Windows)
+
+1. **MySQL 8.0.13 или новее.** Создайте базу и пользователя (пароль придумайте свой):
+
+   ```sql
+   CREATE DATABASE guard CHARACTER SET utf8mb4;
+   CREATE USER 'guard'@'localhost' IDENTIFIED BY '<пароль>';
+   GRANT SELECT, INSERT, UPDATE, DELETE ON guard.* TO 'guard'@'localhost';
+   ```
+
+   MySQL должен слушать только localhost (`bind-address = 127.0.0.1`), порт 3306 наружу не открывается.
+
+2. **Схема.** Под администратором MySQL:
+
+   ```
+   mysql -u root -p guard < db/001_schema.sql
+   ```
+
+   Следующие изменения схемы будут файлами `db/002_….sql`, `db/003_….sql` и применяются по порядку. Номер применённой версии — в таблице `schema_version`.
+
+3. **ODBC.** Установите MySQL Connector/ODBC 8.x и создайте системный DSN `guard`. Используйте **ANSI**-драйвер и укажите кодировку `utf8mb4` (в DSN или строкой `CHARSET=utf8mb4`). При старте сервер проверяет, что кириллица доходит до MySQL без искажений, и пишет ошибку в журнал, если это не так.
+
+4. **Сборка.** Откройте `gusard.sln` в Visual Studio 2019/2022, конфигурация Release x64.
+
+5. **Конфигурация.** Скопируйте `config.example.json` в `config.json` рядом с `gusard.exe` и заполните. `config.json` в репозиторий не коммитится.
+
+   | Параметр | Что это |
+   | --- | --- |
+   | `dsn` | Строка подключения ODBC, например `DSN=guard;UID=guard;PWD=…;CHARSET=utf8mb4` |
+   | `ports` | Порты civetweb. `8443s` — HTTPS. Наружу — только HTTPS |
+   | `ssl_path` | Сертификат и ключ в одном PEM-файле |
+   | `web_root` | Папка со сборкой Viewer (сервер раздаёт её сам) |
+   | `app_log_file`, `error_log_file` | Журнал сервера и журнал civetweb |
+   | `num_threads`, `db_pool_size` | Потоки HTTP и соединения с БД |
+   | `token_ttl_android_h`, `token_ttl_admin_h`, `token_ttl_web_min`, `token_max_days` | Сроки токенов |
+   | `login_max_failures`, `login_lock_min` | Блокировка входа после неудачных попыток |
+   | `device_timezone` | Часовой пояс времени в событиях прибора |
+
+6. **Пароль первого администратора.** В схеме есть пользователь `admin` без пароля, войти под ним нельзя, пока пароль не задан:
+
+   ```
+   gusard.exe --set-password admin
+   ```
+
+   Этой же командой можно сбросить пароль любому пользователю.
+
+7. **Запуск:** `gusard.exe` (или `gusard.exe --config <путь>`). Остановка — Ctrl+C. Запуск службой Windows — шаг 5 плана.
+
+## Сборка для проверки под Linux
+
+```
+cmake -S . -B build && cmake --build build -j
+```
+
+Нужны `unixodbc-dev` и ODBC-драйвер MySQL/MariaDB. Эта сборка нужна только для проверки кода; рабочая платформа — Windows.
+
+## Структура
+
+| Файл | Что в нём |
+| --- | --- |
+| `gusard/gusard.cpp` | Запуск, проверка БД, фоновое обслуживание, `--set-password` |
+| `gusard/config.*` | Чтение `config.json` |
+| `gusard/http.*` | Чтение тела запроса, разбор JSON, коды ответов, ошибки |
+| `gusard/db.*` | Пул соединений с БД, запросы с параметрами |
+| `gusard/auth.*` | Токены, права ролей, `user/login`, `user/logout`, `user/ping`, аудит |
+| `gusard/users.cpp` | `user/list`, `user/directory`, `user/create`, `user/edit` |
+| `gusard/devices.cpp` | `device/list`, `device/add`, `device/edit` |
+| `gusard/sessions.cpp` | `session/list` |
+| `gusard/routes.cpp` | Таблица маршрутов |
+| `gusard/crypto.*` | Случайные числа, BLAKE2b, Argon2id |
+| `gusard/argon2/` | Эталонная реализация Argon2 (CC0 / Apache 2.0) |
+| `db/` | Схема БД и миграции |
+
+## Безопасность
+
+- Пароли хранятся как Argon2id, токены — только как хеш BLAKE2b.
+- После 5 неудачных попыток входа за 15 минут вход блокируется на 15 минут (`-18`).
+- Секреты в репозиторий не коммитятся: `config.json`, `*.pem`, `*.key` в `.gitignore`.
+- Пароль БД, бывший в `config.json`, и хеши паролей из `config/dump.sql` остались в истории git. Их нужно сменить.

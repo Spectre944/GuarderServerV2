@@ -86,8 +86,9 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;NOMINMAX;WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -100,8 +101,9 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;NOMINMAX;WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
@@ -114,8 +116,9 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;NOMINMAX;WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -130,8 +133,9 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;NOMINMAX;WIN32_LEAN_AND_MEAN;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -143,17 +147,45 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="civet\civetweb.c" />
     <ClCompile Include="gusard.cpp" />
-    <ClCompile Include="handler.cpp" />
+    <ClCompile Include="config.cpp" />
+    <ClCompile Include="log.cpp" />
+    <ClCompile Include="crypto.cpp" />
+    <ClCompile Include="db.cpp" />
+    <ClCompile Include="http.cpp" />
+    <ClCompile Include="auth.cpp" />
+    <ClCompile Include="users.cpp" />
+    <ClCompile Include="devices.cpp" />
+    <ClCompile Include="sessions.cpp" />
+    <ClCompile Include="routes.cpp" />
+    <ClCompile Include="civet\civetweb.c" />
     <ClCompile Include="nano\nanodbc.cpp" />
+    <ClCompile Include="argon2\argon2.c" />
+    <ClCompile Include="argon2\core.c" />
+    <ClCompile Include="argon2\encoding.c" />
+    <ClCompile Include="argon2\ref.c" />
+    <ClCompile Include="argon2\thread.c" />
+    <ClCompile Include="argon2\blake2\blake2b.c" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="civet\civetweb.h" />
     <ClInclude Include="gusard.h" />
+    <ClInclude Include="config.h" />
+    <ClInclude Include="log.h" />
+    <ClInclude Include="crypto.h" />
+    <ClInclude Include="db.h" />
+    <ClInclude Include="http.h" />
+    <ClInclude Include="auth.h" />
+    <ClInclude Include="handlers.h" />
+    <ClInclude Include="civet\civetweb.h" />
     <ClInclude Include="nano\nanodbc.h" />
     <ClInclude Include="nlohmann\json.hpp" />
-    <ClInclude Include="sessions.h" />
+    <ClInclude Include="argon2\argon2.h" />
+    <ClInclude Include="argon2\core.h" />
+    <ClInclude Include="argon2\encoding.h" />
+    <ClInclude Include="argon2\thread.h" />
+    <ClInclude Include="argon2\blake2\blake2.h" />
+    <ClInclude Include="argon2\blake2\blake2-impl.h" />
+    <ClInclude Include="argon2\blake2\blamka-round-ref.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

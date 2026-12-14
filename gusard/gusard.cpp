@@ -1,82 +1,203 @@
-﻿// gusard.cpp : Этот файл содержит функцию "main". Здесь начинается и заканчивается выполнение программы.
+﻿// gusard — сервер Guarder.
 //
+// Запуск:
+//   gusard.exe                         — запуск сервера с config.json из текущей папки
+//   gusard.exe --config <путь>         — другой файл конфигурации
+//   gusard.exe --set-password <логин>  — задать пароль пользователю (например, первому admin)
+// Остановка: Ctrl+C.
 
 #include "gusard.h"
 
-std::string path;
-std::string ssl_path;
-std::string webroot;
-std::string ports;
-std::string dsn;
+#include <chrono>
+#include <csignal>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+#include <vector>
 
-SessionCache m_cashe;
+#include "auth.h"
+#include "civet/civetweb.h"
+#include "config.h"
+#include "crypto.h"
+#include "db.h"
+#include "handlers.h"
+#include "log.h"
 
-bool readcoonfig()
+std::atomic<bool> g_stop{false};
+
+static void on_signal(int)
 {
-    std::ifstream fs(path + "config.json");
-    if (!fs.is_open())
+    g_stop = true;
+}
+
+void maintenance_loop()
+{
+    auto next = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (!g_stop)
     {
-        std::cout << "error load  config file " << path + "config.json";
-        return false;
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+        if (std::chrono::steady_clock::now() < next)
+            continue;
+        next = std::chrono::steady_clock::now() + std::chrono::hours(1);
+        try
+        {
+            auto lease = g_db.acquire();
+            long n = Query(lease.conn(),
+                "DELETE FROM auth_tokens WHERE expires_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) "
+                "OR revoked_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)").exec();
+            if (n > 0)
+                applog::info("maintenance: removed " + std::to_string(n) + " old tokens");
+        }
+        catch (const std::exception& e)
+        {
+            applog::error(std::string("maintenance: ") + e.what());
+        }
+    }
+}
+
+static int set_password(const std::string& login)
+{
+    std::string pw1, pw2;
+    std::cout << "New password for '" << login << "' (at least 8 characters): " << std::flush;
+    std::getline(std::cin, pw1);
+    std::cout << "Repeat password: " << std::flush;
+    std::getline(std::cin, pw2);
+    if (!pw1.empty() && pw1.back() == '\r') pw1.pop_back();
+    if (!pw2.empty() && pw2.back() == '\r') pw2.pop_back();
+    if (pw1 != pw2)
+    {
+        std::cerr << "Passwords do not match\n";
+        return 1;
+    }
+    if (pw1.size() < 8)
+    {
+        std::cerr << "Password is too short\n";
+        return 1;
     }
     try
     {
-        json rs = json::parse(fs);
-        dsn = rs["dsn"].get<std::string>();
-        webroot = rs["web_root"].get<std::string>();
-        ssl_path = rs["ssl_path"].get<std::string>();
-        ports = rs["ports"].get<std::string>();
-        return true;
+        nanodbc::connection c(g_cfg.dsn);
+        long n = Query(c, "UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL "
+                          "WHERE login = ?")
+                     .s(crypto::hash_password(pw1)).s(login).exec();
+        if (n == 0)
+        {
+            std::cerr << "User not found: " << login << "\n";
+            return 1;
+        }
+        auto r = Query(c, "SELECT id FROM users WHERE login = ?").s(login).run();
+        r.next();
+        long long uid = r.get<long long>(0);
+        revoke_user_tokens(c, uid);
+        audit(c, -1, "user.password_set_cli", {{"user_id", uid}});
+        std::cout << "Password set for '" << login << "'\n";
+        return 0;
     }
-    catch (...) {}
-    return false;
+    catch (const std::exception& e)
+    {
+        std::cerr << "Database error: " << e.what() << "\n";
+        return 1;
+    }
 }
 
-bool testdatabase()
+int main(int argc, char* argv[])
 {
+    std::string config_path = "config.json";
+    std::string set_pw_login;
+    for (int i = 1; i < argc; ++i)
+    {
+        std::string a = argv[i];
+        if (a == "--config" && i + 1 < argc)
+            config_path = argv[++i];
+        else if (a == "--set-password" && i + 1 < argc)
+            set_pw_login = argv[++i];
+        else
+        {
+            std::cerr << "usage: gusard [--config config.json] [--set-password <login>]\n";
+            return 2;
+        }
+    }
+
+    std::string err;
+    if (!load_config(config_path, err))
+    {
+        std::cerr << "Config error: " << err << "\n";
+        return 1;
+    }
+    if (!set_pw_login.empty())
+        return set_password(set_pw_login);
+
+    applog::open(g_cfg.app_log_file);
+    applog::info("gusard starting, config " + config_path);
+
+    g_db.init(g_cfg.dsn, g_cfg.db_pool_size);
     try
     {
-        nanodbc::connection db(dsn);
-        return db.connected();
+        auto lease = g_db.acquire();
+        auto& c = lease.conn();
+        auto r = nanodbc::execute(c, "SELECT MAX(version) FROM schema_version");
+        r.next();
+        applog::info("database schema version " + std::to_string(r.get<int>(0, 0)));
+        // Проверка кодировки: буква «Ї» в UTF-8 должна дойти до MySQL одним символом.
+        // Иначе драйвер ODBC перекодирует строки (нужен ANSI-драйвер с CHARSET=utf8mb4).
+        auto enc = Query(c, "SELECT CHAR_LENGTH(?)").s(std::string("\xD0\x87")).run();
+        enc.next();
+        if (enc.get<int>(0) != 1)
+            applog::error("ODBC charset problem: Cyrillic text will be corrupted. "
+                          "Use the MySQL ODBC ANSI driver with CHARSET=utf8mb4 in the DSN.");
+        load_permissions(c);
+    }
+    catch (const std::exception& e)
+    {
+        applog::error(std::string("cannot use database: ") + e.what());
+        return 1;
     }
 
-    catch (...)
-    {
-    }
-    return false;
-}
-
-int main()
-{
-    path = fs::current_path().string() + "\\";
-    std::cout <<"work dir : "<< path << "\n";
-    if (!readcoonfig())
-        return 0;
-
-    if (!testdatabase())
-    {
-        std::cout << "Error connect to database\n";
-        return 0;
-    }
-    const char* options[] =
-    {
-        "listening_ports", ports.c_str(),//"8080,8443s  ",  // 's' → enable SSL
-        "ssl_certificate", ssl_path.c_str(),//"c:\\Users\\tema\\work\\server.pem",
-        "error_log_file", "c:\\Users\\tema\\work\\error.log",
-        "document_root", webroot.c_str(),//"c:\\Users\\tema\\source\\repos\\xcams\\web",
-        "num_threads", "16",
-        NULL
+    std::string threads = std::to_string(g_cfg.num_threads);
+    std::vector<const char*> options = {
+        "listening_ports", g_cfg.ports.c_str(),
+        "num_threads", threads.c_str(),
+        "request_timeout_ms", "30000",
     };
-    struct mg_context* ctx;
-    struct mg_callbacks callbacks;
-    memset(&callbacks, 0, sizeof(callbacks));
-    ctx = mg_start(&callbacks, NULL, options);
-    for (int i = 0; i < epoint_count; i++)
-        mg_set_request_handler(ctx, epoint[i].path, epoint[i].ptr, NULL);
+    if (g_cfg.ports.find('s') != std::string::npos)
+    {
+        options.push_back("ssl_certificate");
+        options.push_back(g_cfg.ssl_path.c_str());
+    }
+    if (!g_cfg.web_root.empty())
+    {
+        options.push_back("document_root");
+        options.push_back(g_cfg.web_root.c_str());
+    }
+    if (!g_cfg.error_log_file.empty())
+    {
+        options.push_back("error_log_file");
+        options.push_back(g_cfg.error_log_file.c_str());
+    }
+    options.push_back(nullptr);
 
-    std::cout << "service start ok\n";
-    std::string l;
-    std::cin >> l;
+    mg_init_library(MG_FEATURES_TLS);
+    mg_callbacks callbacks;
+    std::memset(&callbacks, 0, sizeof(callbacks));
+    mg_context* ctx = mg_start(&callbacks, nullptr, options.data());
+    if (!ctx)
+    {
+        applog::error("cannot start HTTP server (port busy or bad certificate?)");
+        return 1;
+    }
+    register_routes(ctx);
+    applog::info("listening on " + g_cfg.ports);
+
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    std::thread maint(maintenance_loop);
+    while (!g_stop)
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    applog::info("stopping");
+    mg_stop(ctx);
+    maint.join();
+    mg_exit_library();
+    return 0;
 }
-
-
