@@ -19,6 +19,9 @@
 
 #include "auth.h"
 #include "civet/civetweb.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "config.h"
 #include "crypto.h"
 #include "db.h"
@@ -102,6 +105,55 @@ static int set_password(const std::string& login)
         return 1;
     }
 }
+
+#ifdef _WIN32
+// civetweb загружает OpenSSL по имени DLL, и Windows может взять чужую копию из System32
+// или из PATH, несовместимую с парной DLL. Поэтому обе DLL заранее загружаются по полному пути
+// из папки gusard.exe: дальше civetweb получит уже загруженные модули.
+static bool preload_openssl()
+{
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH)
+        return true;  // путь не узнать — пусть грузит civetweb, он сообщит об ошибке
+    std::filesystem::path dir = std::filesystem::path(exe).parent_path();
+
+    // Без системного окна «точка входа не найдена»: ошибка уйдёт в журнал.
+    UINT old_mode = SetErrorMode(SEM_FAILCRITICALERRORS);
+    bool ok = true;
+    for (const wchar_t* name : {L"libcrypto-3-x64.dll", L"libssl-3-x64.dll"})
+    {
+        std::filesystem::path full = dir / name;
+        std::string shown = full.string();
+        if (!std::filesystem::is_regular_file(full))
+        {
+            applog::error("OpenSSL DLL not found next to gusard.exe: " + shown +
+                          " (copy libssl-3-x64.dll and libcrypto-3-x64.dll from one OpenSSL 3.x x64 installation)");
+            ok = false;
+            break;
+        }
+        HMODULE h = LoadLibraryExW(full.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!h)
+        {
+            DWORD e = GetLastError();
+            std::string why = e == ERROR_PROC_NOT_FOUND ? "libssl and libcrypto are from different OpenSSL versions"
+                            : e == ERROR_BAD_EXE_FORMAT ? "not a 64-bit DLL"
+                            : "Windows error " + std::to_string(e);
+            applog::error("cannot load " + shown + ": " + why);
+            ok = false;
+            break;
+        }
+        if (std::wstring(name) == L"libcrypto-3-x64.dll")
+        {
+            using version_fn = const char* (*)(int);
+            auto ver = reinterpret_cast<version_fn>(GetProcAddress(h, "OpenSSL_version"));
+            applog::info("OpenSSL: " + shown + (ver ? std::string(", ") + ver(0) : std::string()));
+        }
+    }
+    SetErrorMode(old_mode);
+    return ok;
+}
+#endif
 
 int main(int argc, char* argv[])
 {
@@ -200,6 +252,10 @@ int main(int argc, char* argv[])
     }
     options.push_back(nullptr);
 
+#ifdef _WIN32
+    if (g_cfg.ports.find('s') != std::string::npos && !preload_openssl())
+        return 1;
+#endif
     mg_init_library(MG_FEATURES_TLS);
     mg_callbacks callbacks;
     std::memset(&callbacks, 0, sizeof(callbacks));
