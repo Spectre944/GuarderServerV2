@@ -48,9 +48,14 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 class Api:
-    def __init__(self, url, ssl_ctx, timeout=15):
+    def __init__(self, url, ssl_ctx, timeout=15, proxy=None):
         self.url = url.rstrip("/")
         self.ctx = ssl_ctx
+        # По умолчанию без прокси: иначе Python берёт прокси из настроек Windows или HTTPS_PROXY
+        # даже для localhost, и прокси отвечает «Tunnel connection failed: 403».
+        proxies = {"http": proxy, "https": proxy} if proxy else {}
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies),
+                                                  urllib.request.HTTPSHandler(context=ssl_ctx))
         self.timeout = timeout
         self.token = None
         self.client = None
@@ -64,7 +69,7 @@ class Api:
                                      headers={"Content-Type": "application/json"})
         t0 = time.perf_counter()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
+            with self.opener.open(req, timeout=self.timeout) as r:
                 code, text = r.status, r.read()
         except urllib.error.HTTPError as e:
             code, text = e.code, e.read()
@@ -366,6 +371,11 @@ class Shell(cmd.Cmd):
         endpoint, body = a.get("endpoint", "user/ping"), dict(a.get("body") or {})
         if self.api.token and "token" not in body:
             body["token"] = self.api.token
+        if endpoint == "user/ping" and "token" not in body:
+            print("Сначала войдите (login): без токена сервер на каждый запрос ответит -2.")
+            return
+        # Проверка одним запросом: если связи нет, нагрузку не запускаем.
+        self.api.raw(endpoint, body)
         print(f"{threads} потоков, {seconds:.0f} с, {endpoint} … (Ctrl+C — остановить)")
         lat, codes, lock = [], {}, threading.Lock()
         stop_at = time.perf_counter() + seconds
@@ -377,7 +387,8 @@ class Shell(cmd.Cmd):
                     http, obj, ms, _ = self.api.raw(endpoint, body)
                     key = obj.get("status") if obj else f"HTTP {http}"
                 except Exception as e:  # noqa: BLE001 — считаем любую сетевую ошибку
-                    key, ms = type(e).__name__, None
+                    reason = getattr(e, "reason", None) or e
+                    key, ms = f"{type(e).__name__}: {str(reason)[:80]}", None
                 with lock:
                     codes[key] = codes.get(key, 0) + 1
                     if ms is not None:
@@ -452,13 +463,14 @@ def main():
     p.add_argument("--ca", help="файл сертификата сервера (.pem), если он самоподписанный")
     p.add_argument("--insecure", action="store_true", help="не проверять сертификат (только для отладки)")
     p.add_argument("--timeout", type=float, default=15, help="таймаут запроса, с")
+    p.add_argument("--proxy", help="ходить через этот прокси, например http://proxy:3128 (по умолчанию напрямую)")
     p.add_argument("-c", "--command", action="append", default=[],
                    help="выполнить команду и выйти; можно несколько раз. Пароль — из GUARDER_PASSWORD")
     args = p.parse_args()
 
     if args.insecure:
         print("Внимание: сертификат сервера не проверяется.")
-    shell = Shell(Api(args.url, make_ssl(args), args.timeout))
+    shell = Shell(Api(args.url, make_ssl(args), args.timeout, args.proxy))
     if args.command:
         for c in args.command:
             print(f"> {c}")
