@@ -44,7 +44,7 @@ json h_user_list(Request& req)
             {"role", r.get<int>("role")},
             {"phone", js(col_str(r, "phone"))},
             {"email", js(col_str(r, "email"))},
-            {"is_active", r.get<int>("is_active")},
+            {"is_active", r.get<int>("is_active") != 0},
             {"can_edit_threshold", r.get<int>("can_edit_threshold") != 0},
             {"has_password", r.get<int>("has_password") != 0},
             {"locked", r.get<int>("locked") != 0},
@@ -96,7 +96,7 @@ json h_user_directory(Request& req)
             {"login", r.get<std::string>("login")},
             {"name", r.get<std::string>("name")},
             {"role", r.get<int>("role")},
-            {"is_active", r.get<int>("is_active")},
+            {"is_active", r.get<int>("is_active") != 0},
         });
     }
     return {{"status", API_OK}, {"items", items}};
