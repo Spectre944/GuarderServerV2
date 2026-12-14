@@ -22,6 +22,7 @@ enum ApiCode
     API_CONFIRM_TAKEOVER = -6,
     API_BAD_LOGIN = -7,         // неверный логин/пароль или пользователь деактивирован
     API_SESSION_EXISTS = -8,
+    API_DISPLACED = -9,         // вошли с этого логина на другом устройстве; не входить заново молча
     API_END_FORBIDDEN = -10,
     API_USER_HAS_SESSION = -11,
     API_DEVICE_BUSY = -12,

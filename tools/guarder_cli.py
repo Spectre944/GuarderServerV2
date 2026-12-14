@@ -20,6 +20,7 @@ import getpass
 import json
 import os
 import shlex
+import socket
 import ssl
 import statistics
 import sys
@@ -33,7 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 CODES = {
     0: "OK", -1: "внутренняя ошибка сервера", -2: "токен недействителен или истёк", -3: "нет прав",
     -4: "прибор не найден", -5: "нужно подтверждение", -6: "нужно подтверждение",
-    -7: "неверный логин или пароль", -8: "сессия уже есть", -10: "код -10", -11: "код -11",
+    -7: "неверный логин или пароль", -8: "сессия уже есть", -9: "вошли на другом устройстве", -10: "код -10", -11: "код -11",
     -12: "код -12", -13: "Live: данные слишком старые", -14: "код -14", -15: "код -15",
     -16: "неверный запрос", -17: "код -17", -18: "вход заблокирован", -19: "не найдено",
     -20: "сервер на обслуживании", -21: "тело запроса слишком большое",
@@ -98,7 +99,9 @@ class Api:
             if obj.get("retry_after") is not None:
                 msg += f", повторить через {obj['retry_after']} с"
             print(msg)
-            if st == -2:
+            if obj.get("displaced_at"):
+                print(f"Токен отозван входом с другого устройства в {obj['displaced_at']}.")
+            if st in (-2, -9):
                 self.token = None
         return obj
 
@@ -229,7 +232,7 @@ class Shell(cmd.Cmd):
 
     # ---------- вход
     def do_login(self, arg):
-        """login <логин> [client=admin|android|web] [password=...] — вход. Без password спросит пароль."""
+        """login <логин> [client=admin|android|web] [password=...] [device_uid=...] — вход. Без password спросит пароль."""
         parts = shlex.split(arg)
         if not parts:
             print("Укажите логин: login admin")
@@ -237,7 +240,10 @@ class Shell(cmd.Cmd):
         login, extra = parts[0], parse_args(" ".join(shlex.quote(p) for p in parts[1:]))
         client = extra.get("client", "admin")
         password = extra.get("password") or os.environ.get("GUARDER_PASSWORD") or getpass.getpass("Пароль: ")
-        r = self.api.call("user/login", {"login": login, "password": str(password), "client": client}, auth=False)
+        # Постоянный идентификатор этой консоли: повторный вход не выбивает сам себя (-9).
+        device_uid = str(extra.get("device_uid") or f"guarder-cli-{socket.gethostname()}")[:64]
+        r = self.api.call("user/login", {"login": login, "password": str(password), "client": client,
+                                         "device_uid": device_uid}, auth=False)
         if r and r.get("status") == 0:
             self.api.token, self.api.client, self.user = r["token"], client, login
             u = r.get("user", {})

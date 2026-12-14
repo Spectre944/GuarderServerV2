@@ -59,6 +59,8 @@ CREATE TABLE auth_tokens (
   last_used_at DATETIME   NOT NULL,
   expires_at   DATETIME   NOT NULL,                 -- скользящий срок по типу клиента
   revoked_at   DATETIME   NULL,
+  revoke_reason ENUM('logout','relogin','displaced','user_changed') NULL,  -- displaced: вошли с другого устройства, клиент получает -9
+  device_uid   VARCHAR(64) NULL,                    -- идентификатор устройства клиента из user/login
   KEY idx_tokens_user (user_id, client),
   KEY idx_tokens_expires (expires_at),
   CONSTRAINT fk_tokens_user FOREIGN KEY (user_id) REFERENCES users (id)

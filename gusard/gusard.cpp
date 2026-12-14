@@ -45,7 +45,8 @@ void maintenance_loop()
             auto lease = g_db.acquire();
             long n = Query(lease.conn(),
                 "DELETE FROM auth_tokens WHERE expires_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) "
-                "OR revoked_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY)").exec();
+                "OR (revoked_at < DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 DAY) "
+                "    AND (revoke_reason IS NULL OR revoke_reason <> 'displaced'))").exec();
             if (n > 0)
                 applog::info("maintenance: removed " + std::to_string(n) + " old tokens");
         }

@@ -116,12 +116,22 @@ Principal authenticate(nanodbc::connection& c, const json& body)
         "SELECT t.user_id, t.client, "
         "  TIMESTAMPDIFF(SECOND, t.last_used_at, UTC_TIMESTAMP()) AS idle, "
         "  TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), t.expires_at) AS left_s, "
-        "  u.login, u.name, u.role, u.is_active, u.can_edit_threshold "
+        "  u.login, u.name, u.role, u.is_active, u.can_edit_threshold, "
+        "  t.revoked_at IS NOT NULL AS revoked, t.revoke_reason, " + sql_iso("t.revoked_at") + " AS revoked_iso "
         "FROM auth_tokens t JOIN users u ON u.id = t.user_id "
-        "WHERE t.token_hash = UNHEX(?) AND t.revoked_at IS NULL AND t.expires_at > UTC_TIMESTAMP()")
+        "WHERE t.token_hash = UNHEX(?) AND t.expires_at > UTC_TIMESTAMP()")
         .s(p.token_hash).run();
     if (!r.next())
         throw ApiError(API_BAD_TOKEN, "invalid token");
+    if (r.get<int>("revoked") != 0)
+    {
+        // Токен выбит входом с другого устройства: отдельный код, чтобы клиент не входил заново молча
+        // и два телефона с одним QR не выбивали друг друга по кругу.
+        if (col_str(r, "revoke_reason").value_or("") == "displaced")
+            throw ApiError(API_DISPLACED, "signed in on another device", std::string(),
+                           {{"displaced_at", r.get<std::string>("revoked_iso")}});
+        throw ApiError(API_BAD_TOKEN, "invalid token");
+    }
 
     p.user_id = r.get<int>("user_id");
     p.client = r.get<std::string>("client");
@@ -156,7 +166,7 @@ Principal authenticate(nanodbc::connection& c, const json& body)
 
 void revoke_user_tokens(nanodbc::connection& c, long long user_id)
 {
-    Query(c, "UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP() "
+    Query(c, "UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'user_changed' "
              "WHERE user_id = ? AND revoked_at IS NULL")
         .i(user_id).exec();
 }
@@ -238,6 +248,9 @@ json h_user_login(Request& req)
     std::string client = req_str(req.body, "client", 16);
     if (!is_client(client))
         throw ApiError(API_BAD_REQUEST, "client must be android, admin or web", "client");
+    auto device_uid = opt_str(req.body, "device_uid", 64);
+    if (device_uid && device_uid->empty())
+        device_uid.reset();
 
     auto lease = g_db.acquire();
     auto& c = lease.conn();
@@ -309,17 +322,35 @@ json h_user_login(Request& req)
 
     // Один токен на пользователя для каждого типа клиента: вход с Android
     // не выбивает того же человека из Viewer, но выбивает его прежний вход с Android.
-    Query(c, "UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP() "
-             "WHERE user_id = ? AND client = ? AND revoked_at IS NULL")
-        .i(p.user_id).s(client).exec();
+    // Тот же device_uid — перезапуск того же устройства; другой или неизвестный — вход с другого
+    // устройства: прежний токен получит -9 (побеждает последний вход).
+    long long displaced = 0;
+    {
+        auto d = Query(c, "SELECT COUNT(*) AS n FROM auth_tokens "
+                          "WHERE user_id = ? AND client = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP() "
+                          "  AND NOT (device_uid IS NOT NULL AND device_uid = ?)")
+                     .i(p.user_id).s(client).s(device_uid.value_or("")).run();
+        if (d.next())
+            displaced = d.get<long long>("n");
+    }
+    Query(c,
+        "UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(), "
+        "  revoke_reason = IF(device_uid IS NOT NULL AND device_uid = ?, 'relogin', 'displaced') "
+        "WHERE user_id = ? AND client = ? AND revoked_at IS NULL")
+        .s(device_uid.value_or("")).i(p.user_id).s(client).exec();
 
     std::string token = crypto::random_hex(32);
     long long ttl = std::min(token_ttl_seconds(client), static_cast<long long>(g_cfg.token_max_days) * 86400);
-    Query(c, "INSERT INTO auth_tokens (token_hash, user_id, client, created_at, last_used_at, expires_at) "
-             "VALUES (UNHEX(?), ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? SECOND))")
-        .s(crypto::blake2b256_hex(token)).i(p.user_id).s(client).i(ttl).exec();
+    Query(c, "INSERT INTO auth_tokens (token_hash, user_id, client, created_at, last_used_at, expires_at, device_uid) "
+             "VALUES (UNHEX(?), ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP(), DATE_ADD(UTC_TIMESTAMP(), INTERVAL ? SECOND), ?)")
+        .s(crypto::blake2b256_hex(token)).i(p.user_id).s(client).i(ttl).s(device_uid).exec();
 
-    audit(c, p.user_id, "user.login", {{"client", client}});
+    json details = {{"client", client}};
+    if (device_uid)
+        details["device_uid"] = *device_uid;
+    audit(c, p.user_id, "user.login", details);
+    if (displaced > 0)
+        audit(c, p.user_id, "user.displaced", details);
 
     return {
         {"status", API_OK},
@@ -356,7 +387,7 @@ json h_user_logout(Request& req)
     auto lease = g_db.acquire();
     auto& c = lease.conn();
     Principal p = authenticate(c, req.body);
-    Query(c, "UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP() WHERE token_hash = UNHEX(?)")
+    Query(c, "UPDATE auth_tokens SET revoked_at = UTC_TIMESTAMP(), revoke_reason = 'logout' WHERE token_hash = UNHEX(?)")
         .s(p.token_hash).exec();
     audit(c, p.user_id, "user.logout", {{"client", p.client}});
     return {{"status", API_OK}};

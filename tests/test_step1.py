@@ -111,7 +111,7 @@ check("user/list: кириллица и телефон", names["ivanenko"]["name
 
 # Один токен на тип клиента
 r1 = call("/api/user/login", {"login": "admin", "password": "AdminPass123", "client": "admin"})[1]
-check("повторный вход admin выбивает прежний admin-токен", st("/api/user/ping", {"token": ADM}) == -2)
+check("повторный вход admin выбивает прежний admin-токен (-9: устройство не указано)", st("/api/user/ping", {"token": ADM}) == -9)
 check("...но не web-токен того же человека", st("/api/user/ping", {"token": ADM_WEB}) == 0)
 ADM = r1["token"]
 
@@ -187,6 +187,28 @@ r = call("/api/user/ping", {"token": ADM_WEB})[1]
 check("...и следующий запрос уже успешен", r["status"] == 0, r)
 
 check("аудит пишется", int(sql("SELECT COUNT(*) FROM audit_log WHERE action IN ('user.login','user.login_failed','user.create','device.edit')")) > 10)
+# --- Один логин на двух телефонах: побеждает последний вход, прежний получает -9
+G = {"login": "geo1", "password": "Geologist2", "client": "android"}
+a1 = call("/api/user/login", dict(G, device_uid="phone-A"))[1]["token"]
+a2 = call("/api/user/login", dict(G, device_uid="phone-A"))[1]["token"]
+check("тот же телефон вошёл заново: старый токен -2", st("/api/user/ping", {"token": a1}) == -2)
+check("новый токен того же телефона работает", st("/api/user/ping", {"token": a2}) == 0)
+b1 = call("/api/user/login", dict(G, device_uid="phone-B"))[1]["token"]
+r = call("/api/user/ping", {"token": a2})[1]
+check("вход с другого телефона: прежний получает -9 и время", r["status"] == -9 and r.get("displaced_at", "").endswith("Z"), r)
+check("второй телефон работает", st("/api/user/ping", {"token": b1}) == 0)
+w = call("/api/user/login", {"login": "admin", "password": "AdminPass123", "client": "web"})[1]["token"]
+check("вход в другой клиент не выбивает телефон", st("/api/user/ping", {"token": b1}) == 0)
+c1 = call("/api/user/login", G)[1]["token"]
+check("вход без device_uid тоже считается другим устройством", st("/api/user/ping", {"token": b1}) == -9)
+check("в аудите есть user.displaced", int(sql("SELECT COUNT(*) FROM audit_log WHERE action = 'user.displaced'")) >= 2)
+call("/api/user/logout", {"token": c1})
+check("после logout -2, а не -9", st("/api/user/ping", {"token": c1}) == -2)
+d1 = call("/api/user/login", dict(G, device_uid="phone-A"))[1]["token"]
+call("/api/user/edit", {"token": w, "user_id": int(sql("SELECT id FROM users WHERE login='geo1'")), "password": "Geologist2"})
+check("после смены пароля админом -2, а не -9", st("/api/user/ping", {"token": d1}) == -2)
+check("device_uid длиннее 64 -> -16", st("/api/user/login", dict(G, device_uid="x" * 65)) == -16)
+
 print()
 print("FAILED:", fails)
 sys.exit(1 if fails else 0)
