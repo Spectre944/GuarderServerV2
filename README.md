@@ -60,6 +60,29 @@ cmake -S . -B build && cmake --build build -j
 
 Нужны `unixodbc-dev` и ODBC-драйвер MySQL/MariaDB. Эта сборка нужна только для проверки кода; рабочая платформа — Windows.
 
+## Проверка вручную — `tools/guarder_cli.py`
+
+Консоль для запросов к серверу. Нужен только Python 3.8+, ставить пакеты не надо.
+
+```
+python tools\guarder_cli.py --url https://localhost:8443 --ca C:\gusard\ssl\server.pem
+guarder [не вошли]> login admin
+guarder [admin@admin]> devices
+guarder [admin@admin]> device-add serial=2100010 name="Склад 1" device_type=1
+guarder [admin@admin]> sessions status=active
+guarder [admin@admin]> call session/list {"limit": 5}
+guarder [admin@admin]> load threads=20 seconds=10
+```
+
+- `help` — все команды; `help <команда>` — поля команды.
+- Вход под другим клиентом: `login geo1 client=android` или `client=web`.
+- `json on` показывает ответы целиком, `verbose on` — каждый запрос и время ответа (токен и пароли скрыты).
+- `load` — нагрузочный тест: сколько запросов в секунду и время ответа.
+- Без вопросов, для скриптов: `-c "login admin" -c "devices"`, пароль — в переменной `GUARDER_PASSWORD`.
+- `--insecure` отключает проверку сертификата — только для отладки в своей сети.
+
+Автоматическая проверка шага 1 — `tests/test_step1.py` (Linux, чистая база).
+
 ## Структура
 
 | Файл | Что в нём |
