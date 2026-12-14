@@ -1,0 +1,20 @@
+{
+	"dsn": "DSN=guard;UID=guard;PWD=СМЕНИТЕ_ПАРОЛЬ;CHARSET=utf8mb4",
+	"web_root": "C:\\guarder\\www\\",
+	"ssl_path": "C:\\guarder\\server.pem",
+	"error_log_file": "C:\\guarder\\logs\\civetweb.log",
+	"app_log_file": "C:\\guarder\\logs\\gusard.log",
+	"ports": "8443s",
+	"num_threads": 32,
+	"db_pool_size": 8,
+	"max_body_bytes": 1048576,
+	"token_ttl_android_h": 12,
+	"token_ttl_admin_h": 12,
+	"token_ttl_web_min": 30,
+	"token_max_days": 7,
+	"login_max_failures": 5,
+	"login_lock_min": 15,
+	"upload_window_h": 24,
+	"retention_days": 1096,
+	"device_timezone": "Europe/Kyiv"
+}

@@ -1,3 +1,19 @@
-x64
-.vs
-gusard/x64
+# Сборка Visual Studio
+x64/
+.vs/
+gusard/x64/
+*.user
+
+# Локальная конфигурация и секреты — не коммитить
+config.json
+gusard/config.json
+*.pem
+*.key
+*.crt
+*.pfx
+
+# Логи
+*.log
+
+# Локальная сборка под Linux (для проверки)
+build/

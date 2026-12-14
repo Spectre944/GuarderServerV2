@@ -1,7 +1,0 @@
-{
-	"dsn":"DSN=guard;UID=guard;PWD=qwerty10",
-	"web_root":"c:\\Users\\tema\\source\\repos\\gusard\\",
-	"ssl_path":"c:\\Users\\tema\\work\\server.pem",
-	"error_log_file":"c:\\Users\\tema\\work\\error.log",
-	"ports":"8080,8443s"
-}
