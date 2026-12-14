@@ -111,6 +111,11 @@ class Api:
         return obj
 
 
+# Эти поля всегда строки, даже если состоят из цифр: серийный номер 2100001, логин, телефон.
+STRING_FIELDS = {"serial", "login", "name", "password", "old_password", "phone", "email", "battery",
+                 "calibration_date", "last_maintenance", "device_uid", "reason", "session_token", "token"}
+
+
 def parse_args(line):
     """`a=1 b="x y" {json}` → dict. Значение читается как JSON, если получается, иначе строка."""
     line = line.strip()
@@ -121,6 +126,9 @@ def parse_args(line):
         if "=" not in part:
             raise ValueError(f"ожидалось ключ=значение, а не «{part}»")
         k, v = part.split("=", 1)
+        if k in STRING_FIELDS:
+            out[k] = v
+            continue
         try:
             out[k] = json.loads(v)
         except ValueError:

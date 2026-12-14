@@ -82,7 +82,7 @@ cmake -S . -B build && cmake --build build -j
 Консоль для запросов к серверу. Нужен только Python 3.8+, ставить пакеты не надо.
 
 ```
-python tools\guarder_cli.py --url https://localhost:8443 --ca C:\gusard\ssl\server.pem
+python tools\guarder_cli.py --url https://127.0.0.1:8443 --ca C:\gusard\ssl\server.pem
 guarder [не вошли]> login admin
 guarder [admin@admin]> devices
 guarder [admin@admin]> device-add serial=2100010 name="Склад 1" device_type=1
@@ -97,6 +97,7 @@ guarder [admin@admin]> load threads=20 seconds=10
 - `load` — нагрузочный тест: сколько запросов в секунду и время ответа.
 - Без вопросов, для скриптов: `-c "login admin" -c "devices"`, пароль — в переменной `GUARDER_PASSWORD`.
 - `--insecure` отключает проверку сертификата — только для отладки в своей сети.
+- На том же компьютере указывайте `https://127.0.0.1:8443`, а не `localhost`: Windows сначала пробует `localhost` по IPv6, сервер слушает только IPv4, и каждый запрос ждёт около 2 секунд.
 - Консоль ходит к серверу напрямую, системный прокси Windows и `HTTPS_PROXY` не используются. Если сервер доступен только через прокси — `--proxy http://прокси:порт`.
 
 Автоматическая проверка шага 1 — `tests/test_step1.py` (Linux, чистая база).
