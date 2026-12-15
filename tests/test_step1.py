@@ -1,17 +1,18 @@
-"""Проверка шага 1 сервера Guarder: вход, токены, пользователи, приборы, ошибки.
-
-Запуск на чистой базе (db/001_schema.sql), сервер слушает 127.0.0.1:18080 без TLS,
-пароль admin задан командой `gusard --set-password admin` как AdminPass123.
-Часть проверок читает базу напрямую через `sudo mysql guard`.
-    python3 tests/test_step1.py
-"""
+"""Integration checks. Start via tests/run_step1.py."""
+from pathlib import Path
+import os
+import re
 import json
 import subprocess
 import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
-BASE = "http://127.0.0.1:18080"
+DB = os.environ["GUARD_TEST_DB"]
+if not re.fullmatch("guardtest[0-9a-f]{12}", DB):
+    raise ValueError("Expected disposable database")
+BASE = "http://127.0.0.1:" + str(int(os.environ["GUARD_TEST_PORT"]))
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 fails = 0
 
 
@@ -20,7 +21,7 @@ def call(path, body=None, method="POST", raw=None):
     req = urllib.request.Request(BASE + path, data=data, method=method,
                                  headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with opener.open(req, timeout=10) as r:
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b"{}")
@@ -34,11 +35,58 @@ def check(name, cond, info=""):
 
 
 def sql(q):
-    return subprocess.run(["sudo", "-n", "mysql", "guard", "-N", "-e", q], capture_output=True, text=True).stdout.strip()
+    return subprocess.run([os.environ["GUARD_MYSQL"], "--no-defaults", "-h127.0.0.1", "-P3306",
+                           "-u" + DB, DB, "-N", "-e", q], stdout=subprocess.PIPE, check=True, encoding="utf8").stdout.strip()
 
 
 def st(path, body):
     return call(path, body)[1].get("status")
+
+tokens_path = Path(os.environ["GUARD_TOKENS"])
+
+
+def ping_all(tokens):
+    for client, token in tokens.items():
+        check("ping " + client + " " + os.environ["GUARD_PHASE"],
+              st("/api/user/ping", {"token": token}) == 0)
+
+
+def login_client(account):
+    client, login, password = account
+    result = call("/api/user/login", dict(client=client, login=login, password=password))[1]
+    if "token" not in result:
+        raise RuntimeError((client, result))
+    return client, result["token"]
+
+
+def simultaneous_login():
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        return dict(pool.map(login_client, [
+            ("admin", "admin", "AdminPass123"),
+            ("web", "petrenko", "Manager123"),
+            ("android", "geo1", "Geologist2"),
+        ]))
+
+
+if os.environ["GUARD_PHASE"] == "restart":
+    tokens = json.loads(tokens_path.read_text())
+    ping_all(tokens)
+    # --- Восстановление после обрыва соединений с БД
+    ids = sql(f"SELECT GROUP_CONCAT(id) FROM information_schema.processlist WHERE user = '{DB}' AND db = '{DB}' AND id <> CONNECTION_ID()")
+    check("пул тестовой БД найден", bool(ids))
+    for i in filter(None, ids.split(",")):
+        sql(f"KILL {i}")
+    r = call("/api/user/ping", {"token": tokens["web"]})[1]
+    check("после KILL всех соединений БД сервер отвечает", r["status"] in (0, -1), r)
+    r = call("/api/user/ping", {"token": tokens["web"]})[1]
+    check("...и следующий запрос уже успешен", r["status"] == 0, r)
+    tokens = simultaneous_login()
+    ping_all(tokens)
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        statuses = list(pool.map(lambda t: st("/api/user/ping", {"token": t}), list(tokens.values()) * 10))
+    check("parallel ping after MySQL disconnect", all(x == 0 for x in statuses), statuses)
+    sys.exit(bool(fails))
+
 
 
 # --- Общая обработка запросов
@@ -176,16 +224,6 @@ check("60 параллельных ping (пул 4 соединения)", all(x 
 check("logout -> 0", st("/api/user/logout", {"token": MGR}) == 0)
 check("после logout токен -> -2", st("/api/user/ping", {"token": MGR}) == -2)
 
-# --- Восстановление после обрыва соединений с БД
-sql("KILL CONNECTION_ID()")  # no-op, просто проверка доступа
-ids = sql("SELECT GROUP_CONCAT(id) FROM information_schema.processlist WHERE user = 'guard'")
-for i in filter(None, ids.split(",")):
-    sql(f"KILL {i}")
-r = call("/api/user/ping", {"token": ADM_WEB})[1]
-check("после KILL всех соединений БД сервер отвечает", r["status"] in (0, -1), r)
-r = call("/api/user/ping", {"token": ADM_WEB})[1]
-check("...и следующий запрос уже успешен", r["status"] == 0, r)
-
 check("аудит пишется", int(sql("SELECT COUNT(*) FROM audit_log WHERE action IN ('user.login','user.login_failed','user.create','device.edit')")) > 10)
 # --- Один логин на двух телефонах: побеждает последний вход, прежний получает -9
 G = {"login": "geo1", "password": "Geologist2", "client": "android"}
@@ -210,5 +248,8 @@ check("после смены пароля админом -2, а не -9", st("/a
 check("device_uid длиннее 64 -> -16", st("/api/user/login", dict(G, device_uid="x" * 65)) == -16)
 
 print()
+tokens = simultaneous_login()
+ping_all(tokens)
+tokens_path.write_text(json.dumps(tokens))
 print("FAILED:", fails)
 sys.exit(1 if fails else 0)

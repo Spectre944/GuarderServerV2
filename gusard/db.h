@@ -53,6 +53,7 @@ private:
         std::unique_ptr<nanodbc::connection> conn;
         std::chrono::steady_clock::time_point last_used;
         bool busy = false;
+        bool reconnect = false; // protected by mutex_, including while busy
         bool suspect = false;   // последнее использование закончилось исключением
     };
     void release(size_t slot, bool bad, bool suspect);

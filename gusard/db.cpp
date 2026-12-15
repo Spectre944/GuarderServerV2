@@ -40,6 +40,7 @@ void DbPool::ensure_alive(Slot& s)
 DbPool::Lease DbPool::acquire()
 {
     size_t slot = 0;
+    bool reconnect = false;
     {
         std::unique_lock<std::mutex> lock(mutex_);
         auto free_slot = [&]() -> bool {
@@ -54,9 +55,14 @@ DbPool::Lease DbPool::acquire()
         if (!cv_.wait_for(lock, std::chrono::seconds(10), free_slot))
             throw std::runtime_error("database pool exhausted");
         slots_[slot].busy = true;
+        reconnect = slots_[slot].reconnect;
+        slots_[slot].reconnect = false;
     }
     try
     {
+        // Drop stale handles outside the pool lock after a connection failure.
+        if (reconnect)
+            slots_[slot].conn.reset();
         ensure_alive(slots_[slot]);
     }
     catch (...)
@@ -71,7 +77,7 @@ void DbPool::mark_all_suspect()
 {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto& s : slots_)
-        s.suspect = true;
+        s.reconnect = true;
 }
 
 void DbPool::release(size_t slot, bool bad, bool suspect)
