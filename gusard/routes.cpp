@@ -16,6 +16,7 @@ static const Route kRoutes[] = {
     {"/api/user/create", h_user_create},
     {"/api/user/edit", h_user_edit},
 
+    {"/api/device/status", h_device_status},
     {"/api/device/list", h_device_list},
     {"/api/device/add", h_device_add},
     {"/api/device/edit", h_device_edit},

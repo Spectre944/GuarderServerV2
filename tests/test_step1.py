@@ -200,7 +200,23 @@ check("device/add повтор -> -16 field=serial", call("/api/device/add", {"t
 check("device/add кривая дата -> -16", st("/api/device/add", {"token": ADM, "serial": "2100006", "calibration_date": "01.03.2026"}) == -16)
 check("device/add руководителем -> -3", st("/api/device/add", {"token": MGR, "serial": "2100007"}) == -3)
 call("/api/device/add", {"token": ADM, "serial": "2100009"})
+
+
+def device_status(token=ADM, serial="2100005"):
+    return call("/api/device/status", {"token": token, "serial": serial})[1]
+
+
+check("device/status forbidden", device_status(MGR)["status"] == -3)
+check("device/status unknown", device_status(serial="000")["status"] == -4)
+r = device_status()
+check("device/status new", r["device"]["id"] == DEV_ID and r["active_session"] is None
+      and r["last_session_id"] is None and r["flash_rescue_required"] is False)
 sql(f"INSERT INTO sessions (device_id, user_id, session_uid, start_time) VALUES ({DEV_ID}, {CUSTOMS_ID}, 777, UTC_TIMESTAMP())")
+r = device_status()
+check("device/status active", r["active_session"]["user_id"] == CUSTOMS_ID
+      and r["active_session"]["session_id"] == r["last_session_id"]
+      and r["flash_rescue_required"] is False)
+
 r = call("/api/device/list", {"token": MGR})[1]
 d = {i["serial"]: i for i in r["items"]}
 check("device/list руководителем, активная сессия видна",
@@ -210,6 +226,12 @@ check("device/edit неизвестный -> -4", st("/api/device/edit", {"token
 r = call("/api/device/edit", {"token": ADM, "serial": "2100005", "status": 1, "last_maintenance": "2026-12-14"})[1]
 check("перевод в обслуживание закрывает активную сессию", r["status"] == 0 and r["force_closed_sessions"] == 1, r)
 check("сессия force_closed в БД", sql("SELECT status, closed_by FROM sessions WHERE session_uid = 777") == "force_closed\tadmin")
+r = device_status()
+check("device/status rescue", r["active_session"] is None and r["device"]["maintenance"] is True
+      and r["flash_rescue_required"] is True)
+sql("UPDATE sessions SET flash_cleared_at = UTC_TIMESTAMP() WHERE session_uid = 777")
+check("device/status cleared", device_status()["flash_rescue_required"] is False)
+
 check("device/edit: пустое имя очищает поле", st("/api/device/edit", {"token": ADM, "serial": "2100005", "name": ""}) == 0 and
       sql("SELECT name IS NULL FROM devices WHERE ser_num = '2100005'") == "1")
 

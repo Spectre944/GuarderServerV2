@@ -1127,7 +1127,7 @@ Admin-Panel показывает админу записи `user.displaced`, ч�
 ```
 
 - `active_session: null` — прибор свободен, его можно выдавать.
-- `flash_rescue_required: true` — у последней сессии прибора не подтверждена очистка Flash. Admin-Panel читает Flash, грузит события в `last_session_id`, очищает Flash и вызывает `session/flash_cleared`.
+- `flash_rescue_required: true` — последняя сессия прибора завершена, но очистка Flash не подтверждена. Admin-Panel читает Flash, грузит события в `last_session_id`, очищает Flash и вызывает `session/flash_cleared`.
 - `last_session_id: null` — у прибора ещё не было сессий. Его Flash можно просто очистить.
 
 | Код | Когда |
@@ -2121,7 +2121,7 @@ sequenceDiagram
 
 - [x] `user/list`, `user/create`, `user/edit` (роль 4, отзыв токенов при смене пароля), `user/directory`.
 - [x] `device/list`, `device/add`, `device/edit`.
-- [ ] `device/status`.
+- [x] `device/status`.
 - [ ] `session/open`, `session/end`, `session/force_close`, `session/flash_cleared`.
 - [x] `session/list` со статистикой, фильтром статусов и курсором.
 - [ ] Admin-Panel переходит на новый API.

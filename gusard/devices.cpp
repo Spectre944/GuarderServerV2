@@ -27,6 +27,39 @@ static void check_status(const std::optional<long long>& st)
         throw ApiError(API_BAD_REQUEST, "status must be 0, 1 or 2", "status");
 }
 
+// POST /api/device/status
+json h_device_status(Request& req)
+{
+    const auto serial = req_str(req.body, "serial", 50);
+    auto lease = g_db.acquire();
+    auto& c = lease.conn();
+    require(authenticate(c, req.body), "devices.manage");
+
+    auto row = Query(c,
+        "SELECT d.id, d.ser_num, d.name, d.status, s.id AS sid, s.status AS state, "
+        "s.user_id, u.name AS user_name, " + sql_iso("s.start_time") + " AS opened_at, "
+        "(s.flash_cleared_at IS NULL) AS uncleared "
+        "FROM devices d LEFT JOIN sessions s ON s.id = "
+        "(SELECT MAX(t.id) FROM sessions t WHERE t.device_id = d.id) "
+        "LEFT JOIN users u ON u.id = s.user_id WHERE d.ser_num = ?").s(serial).run();
+    if (!row.next())
+        throw ApiError(API_DEVICE_NOT_FOUND, "device not found", "serial");
+
+    const int status = row.get<int>("status");
+    const auto sid = col_int(row, "sid");
+    const bool active = sid && row.get<std::string>("state") == "active";
+    json session = nullptr;
+    if (active)
+        session = {{"session_id", *sid}, {"user_id", row.get<int>("user_id")},
+                   {"user_name", row.get<std::string>("user_name")},
+                   {"opened_at", row.get<std::string>("opened_at")}};
+    return {{"status", API_OK},
+            {"device", {{"id", row.get<int>("id")}, {"serial", row.get<std::string>("ser_num")},
+                        {"name", js(col_str(row, "name"))}, {"status", status}, {"maintenance", status == 1}}},
+            {"active_session", session}, {"last_session_id", js(sid)},
+            {"flash_rescue_required", sid && !active && row.get<int>("uncleared") != 0}};
+}
+
 // POST /api/device/list   { token }   — право devices.manage или data.view_all
 json h_device_list(Request& req)
 {

@@ -14,6 +14,7 @@ json h_user_create(Request& r);
 json h_user_edit(Request& r);
 
 // devices.cpp
+json h_device_status(Request& r);
 json h_device_list(Request& r);
 json h_device_add(Request& r);
 json h_device_edit(Request& r);
