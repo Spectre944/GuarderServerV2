@@ -211,6 +211,35 @@ check("device/status unknown", device_status(serial="000")["status"] == -4)
 r = device_status()
 check("device/status new", r["device"]["id"] == DEV_ID and r["active_session"] is None
       and r["last_session_id"] is None and r["flash_rescue_required"] is False)
+
+issue = dict(token=ADM, serial="2100009", user_id=CUSTOMS_ID)
+check("open wrong role", st("/api/session/open", dict(issue, user_id=MANAGER_ID)) == -19)
+with ThreadPoolExecutor(4) as pool:
+    attempts = list(pool.map(lambda _: call("/api/session/open", issue)[1], range(4)))
+check("single concurrent issue", sorted(x["status"] for x in attempts) == [-12,-12,-12,0],
+      [x["status"] for x in attempts])
+opened = next(x for x in attempts if x["status"] == 0)
+check("session token string", isinstance(opened["session_token"], str))
+check("operator already busy", st("/api/session/open", dict(issue, serial="2100005")) == -11)
+ref = dict(token=ADM, session_id=opened["session_id"])
+force = dict(ref, reason="lost")
+check("force forbidden", st("/api/session/force_close", dict(force, token=MGR)) == -3)
+check("force requires reason", st("/api/session/force_close", ref) == -16)
+check("no early erase", st("/api/session/flash_cleared", ref) == -16)
+for _ in range(2):
+    check("force idempotent", call("/api/session/force_close", force)[1]["session_status"] == "force_closed")
+check("force audited once", sql("SELECT COUNT(*) FROM audit_log WHERE action='session.force_close'") == "1")
+check("force preserves flash", device_status(serial="2100009")["flash_rescue_required"])
+cleared = call("/api/session/flash_cleared", ref)[1]
+check("erase idempotent", cleared["flash_cleared_at"] == call("/api/session/flash_cleared", ref)[1]["flash_cleared_at"])
+new_id = call("/api/session/open", issue)[1]["session_id"]
+call("/api/session/force_close", force)
+check("stale close leaves new issue active", device_status(serial="2100009")["active_session"]["session_id"] == new_id)
+end_ref = dict(ref, session_id=new_id)
+ended = call("/api/session/end", end_ref)[1]
+check("end idempotent", ended["session_status"] == "closed" and ended == call("/api/session/end", end_ref)[1])
+check("confirm erase", st("/api/session/flash_cleared", end_ref) == 0)
+
 sql(f"INSERT INTO sessions (device_id, user_id, session_uid, start_time) VALUES ({DEV_ID}, {CUSTOMS_ID}, 777, UTC_TIMESTAMP())")
 r = device_status()
 check("device/status active", r["active_session"]["user_id"] == CUSTOMS_ID
