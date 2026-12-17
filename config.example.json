@@ -16,5 +16,6 @@
 	"login_lock_min": 15,
 	"upload_window_h": 24,
 	"retention_days": 1096,
+	"device_utc_offset_minutes": null,
 	"device_timezone": "Europe/Kyiv"
 }

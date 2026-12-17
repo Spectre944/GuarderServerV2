@@ -25,6 +25,8 @@ static const Route kRoutes[] = {
     {"/api/session/end", h_session_end},
     {"/api/session/force_close", h_session_force_close},
     {"/api/session/flash_cleared", h_session_flash_cleared},
+    {"/api/events/upload", h_events_upload},
+    {"/api/session/attach", h_session_attach},
     {"/api/session/list", h_session_list},
 };
 

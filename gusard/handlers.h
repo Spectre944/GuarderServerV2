@@ -24,6 +24,8 @@ json h_session_open(Request& r);
 json h_session_end(Request& r);
 json h_session_force_close(Request& r);
 json h_session_flash_cleared(Request& r);
+json h_events_upload(Request& r);
+json h_session_attach(Request& r);
 json h_session_list(Request& r);
 
 // Регистрирует все маршруты /api/*.

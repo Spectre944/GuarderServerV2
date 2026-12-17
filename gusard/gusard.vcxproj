@@ -160,6 +160,7 @@
     <ClCompile Include="auth.cpp" />
     <ClCompile Include="users.cpp" />
     <ClCompile Include="devices.cpp" />
+    <ClCompile Include="events.cpp" />
     <ClCompile Include="sessions.cpp" />
     <ClCompile Include="routes.cpp" />
     <ClCompile Include="civet\civetweb.c" />

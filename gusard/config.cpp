@@ -34,6 +34,12 @@ bool load_config(const std::string& path, std::string& err)
         opt(j, "app_log_file", c.app_log_file);
         opt(j, "ports", c.ports);
         opt(j, "device_timezone", c.device_timezone);
+        if (j.contains("device_utc_offset_minutes") && !j["device_utc_offset_minutes"].is_null()) {
+            const auto& offset = j["device_utc_offset_minutes"];
+            if (!offset.is_number_integer() || offset.get<double>() < -840 || offset.get<double>() > 840)
+                throw std::runtime_error("device_utc_offset_minutes must be an integer in -840..840");
+            c.device_utc_offset_minutes = offset.get<int>();
+        }
         opt(j, "num_threads", c.num_threads);
         opt(j, "db_pool_size", c.db_pool_size);
         opt(j, "max_body_bytes", c.max_body_bytes);

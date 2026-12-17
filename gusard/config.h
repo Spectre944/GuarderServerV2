@@ -24,6 +24,7 @@ struct Config
     int login_max_failures = 5;
     int login_lock_min = 15;
 
+    int device_utc_offset_minutes = 9999; // unset: reject event uploads until configured
     int upload_window_h = 24;
     int retention_days = 1096;
 };

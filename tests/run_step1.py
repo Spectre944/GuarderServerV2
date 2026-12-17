@@ -34,13 +34,14 @@ def main():
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         cfg = json.loads((ROOT / "config.example.json").read_text(encoding="utf-8-sig"))
-        cfg.update(ports=f"127.0.0.1:{port}", web_root=folder, db_pool_size=4,
+        cfg.update(device_utc_offset_minutes=120, ports=f"127.0.0.1:{port}", web_root=folder, db_pool_size=4,
                    app_log_file=str(path / "server.log"), error_log_file=str(path / "http.log"),
                    dsn=f"DRIVER={{MySQL ODBC 8.0 ANSI Driver}};SERVER=127.0.0.1;PORT=3306;DATABASE={db};UID={db};PWD={pw};CHARSET=utf8mb4")
         (path / "config.json").write_text(json.dumps(cfg), encoding="utf8")
         root(f"CREATE DATABASE {db} CHARACTER SET utf8mb4;")
         try:
             root(f"USE {db};\n" + (ROOT / "db/001_schema.sql").read_text(encoding="utf-8-sig"))
+            root(f"USE {db};\n" + (ROOT / "db/002_events.sql").read_text(encoding="utf-8-sig"))
             root(f"CREATE USER '{db}'@'localhost' IDENTIFIED BY '{pw}';")
             try:
                 root(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {db}.* TO '{db}'@'localhost';")

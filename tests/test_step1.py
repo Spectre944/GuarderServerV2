@@ -222,6 +222,54 @@ opened = next(x for x in attempts if x["status"] == 0)
 check("session token string", isinstance(opened["session_token"], str))
 check("operator already busy", st("/api/session/open", dict(issue, serial="2100005")) == -11)
 ref = dict(token=ADM, session_id=opened["session_id"])
+from uuid import uuid4
+from datetime import datetime, timedelta
+
+phone = call("/api/user/login", dict(login="ivanenko", password="NewCustoms1", client="android"))[1]["token"]
+attach = call("/api/session/attach", dict(token=phone, serial="2100009"))[1]
+check("attach issued device", attach["session_token"] == opened["session_token"])
+check("attach free device", st("/api/session/attach", dict(token=phone, serial="2100005")) == -17)
+upload = "/api/events/upload"
+def sample(i):
+    return dict(event_type=5, device_time=(datetime(2026,12,14,1)+timedelta(seconds=i)).isoformat(),
+                lat_raw="49485034N", lon_raw="050341234E", der=0.61, dose=12.5, acc_time=30)
+
+def packet(count, usb=False):
+    body = dict(ref, source="usb" if usb else "bt", package_id=str(uuid4()), client_notes=["тест"],
+                events=[sample(i) if usb else dict(sample(i), event_num=i) for i in range(count)])
+    if not usb:
+        body.update(token=phone, session_token=attach["session_token"])
+    return body
+
+bt = packet(100)
+check("wrong session token", st(upload,dict(bt,session_token="bad")) == -15)
+check("wrong transport", st(upload,dict(bt,source="usb")) == -3)
+check("package limit", st(upload,packet(501)) == -21)
+def send(body):
+    response = call(upload,body)[1]
+    check("upload success", response["status"]==0, response)
+    return response
+
+first = send(bt)
+check("phone 100", first["uploaded_count"]==100, first)
+check("repeat after lost reply", send(bt)["duplicate_count"]==100)
+check("package changed", st(upload,dict(bt,events=[sample(1)]))==-16)
+usb = packet(113,True)
+for e in usb["events"]:
+    e.update(lat_raw="49 48.5034N", lon_raw="050 34.1234E", der=0.6100000143051147)
+extra = send(usb)
+check("USB adds 13", extra["uploaded_count"]==13 and extra["duplicate_count"]==100,extra)
+check("113 in DB", sql("SELECT COUNT(*) FROM device_events")=="113")
+check("UTC crosses date", sql("SELECT MIN(timestamp) FROM device_events")=="2026-12-13 23:00:00")
+mix = dict(packet(1), events=[dict(sample(1), dose=13, acc_time=4294967295,lat_raw="0",lon_raw="0"),
+       dict(sample(2),event_type=10),dict(sample(3),device_time="2025-02-29T00:00:00"),dict(sample(4),lat_raw="bad")])
+partial=send(mix)
+check("partial rejection", partial["uploaded_count"]==1 and [e["index"] for e in partial["rejected"]]==[1,2,3],partial)
+check("uint32 and no GPS",sql("SELECT COUNT(*) FROM device_events WHERE lat IS NULL AND acc_time=4294967295")=="1")
+parallel = dict(packet(1),events=[sample(999)])
+with ThreadPoolExecutor(4) as pool:
+    replies=list(pool.map(lambda _: send(parallel),range(4)))
+check("concurrent replay",sum(x["uploaded_count"] for x in replies)==1 and sum(x["duplicate_count"] for x in replies)==3)
 force = dict(ref, reason="lost")
 check("force forbidden", st("/api/session/force_close", dict(force, token=MGR)) == -3)
 check("force requires reason", st("/api/session/force_close", ref) == -16)
@@ -230,11 +278,22 @@ for _ in range(2):
     check("force idempotent", call("/api/session/force_close", force)[1]["session_status"] == "force_closed")
 check("force audited once", sql("SELECT COUNT(*) FROM audit_log WHERE action='session.force_close'") == "1")
 check("force preserves flash", device_status(serial="2100009")["flash_rescue_required"])
-cleared = call("/api/session/flash_cleared", ref)[1]
-check("erase idempotent", cleared["flash_cleared_at"] == call("/api/session/flash_cleared", ref)[1]["flash_cleared_at"])
+check("closed upload", send(dict(packet(1),events=[sample(2000)]))["uploaded_count"]==1)
+sql(f"UPDATE sessions SET end_time=UTC_TIMESTAMP()-INTERVAL 25 HOUR WHERE id={ref['session_id']}")
+check("expired phone", st(upload,bt)==-14)
+check("AP late USB", send(usb)["duplicate_count"]==113)
 new_id = call("/api/session/open", issue)[1]["session_id"]
 call("/api/session/force_close", force)
 check("stale close leaves new issue active", device_status(serial="2100009")["active_session"]["session_id"] == new_id)
+secret = call("/api/session/attach", dict(token=phone,serial="2100009"))[1]["session_token"]
+rescue = dict(packet(1), session_id=new_id, session_token=secret, rescue_session_id=ref["session_id"], events=[sample(3000)])
+check("rescue accepted", send(rescue)["uploaded_count"]==1)
+check("rescue target", sql("SELECT session_id FROM upload_packages WHERE package_id='%s'" % rescue["package_id"])==str(ref["session_id"]))
+cleared = call("/api/session/flash_cleared", ref)[1]
+check("erase idempotent", cleared["flash_cleared_at"] == call("/api/session/flash_cleared", ref)[1]["flash_cleared_at"])
+check("rescue after erase", st(upload,dict(rescue,package_id=str(uuid4())))==-15)
+check("invalid UUID", st(upload,dict(usb,package_id="x"*36))==-16)
+check("500 USB", send(packet(500,True))["duplicate_count"]==113)
 end_ref = dict(ref, session_id=new_id)
 ended = call("/api/session/end", end_ref)[1]
 check("end idempotent", ended["session_status"] == "closed" and ended == call("/api/session/end", end_ref)[1])
