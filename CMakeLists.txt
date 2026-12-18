@@ -20,7 +20,7 @@ target_link_libraries(civetweb PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 
 add_executable(gusard
   gusard/gusard.cpp gusard/config.cpp gusard/log.cpp gusard/crypto.cpp gusard/db.cpp
-  gusard/http.cpp gusard/auth.cpp gusard/users.cpp gusard/devices.cpp gusard/sessions.cpp gusard/events.cpp
+  gusard/http.cpp gusard/auth.cpp gusard/users.cpp gusard/devices.cpp gusard/sessions.cpp gusard/events.cpp gusard/measurements.cpp
   gusard/routes.cpp gusard/nano/nanodbc.cpp)
 target_include_directories(gusard PRIVATE gusard)
 target_compile_options(gusard PRIVATE -Wall -Wextra)

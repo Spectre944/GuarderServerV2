@@ -42,6 +42,7 @@ def main():
         try:
             root(f"USE {db};\n" + (ROOT / "db/001_schema.sql").read_text(encoding="utf-8-sig"))
             root(f"USE {db};\n" + (ROOT / "db/002_events.sql").read_text(encoding="utf-8-sig"))
+            root(f"USE {db};\n" + (ROOT / "db/003_measurements.sql").read_text(encoding="utf-8-sig"))
             root(f"CREATE USER '{db}'@'localhost' IDENTIFIED BY '{pw}';")
             try:
                 root(f"GRANT SELECT,INSERT,UPDATE,DELETE ON {db}.* TO '{db}'@'localhost';")

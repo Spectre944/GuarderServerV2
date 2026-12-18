@@ -1,4 +1,5 @@
 #include "handlers.h"
+#include "upload_fields.h"
 #include "db.h"
 #include "auth.h"
 #include "config.h"
@@ -28,37 +29,10 @@ json h_session_attach(Request& req)
 }
 
 namespace {
+using namespace upload_fields;
 bool digits(const std::string& value)
 {
     return !value.empty() && std::all_of(value.begin(), value.end(), [](char c){return c>='0' && c<='9';});
-}
-
-void valid(bool ok, const char* field, const char* why)
-{
-    if (!ok) throw ApiError(API_BAD_REQUEST, why, field);
-}
-
-long long integer(const json& obj, const char* key, long long top)
-{
-    auto n = req_int(obj,key);
-    valid(n>=0 && n<=top,key,"integer out of range");
-    return n;
-}
-
-std::string localTime(const json& e)
-{
-    auto t=req_str(e,"device_time",19);
-    const char* shape="0000-00-00T00:00:00";
-    valid(t.size()==19,"device_time","expected YYYY-MM-DDThh:mm:ss");
-    for (size_t j=0;j<t.size();++j)
-        valid(shape[j]=='0' ? t[j]>='0' && t[j]<='9' : t[j]==shape[j],"device_time","invalid local time");
-    auto num=[&](int i){return std::stoi(t.substr(i,2));};
-    int y=std::stoi(t.substr(0,4)), m=num(5), day=num(8);
-    int months[]={0,31,28,31,30,31,30,31,31,30,31,30,31};
-    if (y%4==0 && (y%100!=0 || y%400==0)) ++months[2];
-    valid(y>=1001 && y<=9998 && m>=1 && m<=12 && day>=1 && day<=months[m] &&
-          num(11)<24 && num(14)<60 && num(17)<60,"device_time","invalid calendar date or time");
-    return t;
 }
 
 struct Coordinate {
@@ -82,14 +56,6 @@ Coordinate coordinate(const json& e, bool lat)
     double x=deg+minutes/600000.0;
     valid(minutes<600000 && x<=(lat?90:180),key,"coordinate out of range");
     return {value,(end=='S'||end=='W') ? -x : x};
-}
-
-float reading(const json& e,const char* key)
-{
-    valid(e.contains(key) && e[key].is_number(),key,"expected number");
-    double n=e[key].get<double>();
-    valid(std::isfinite(n) && n>=0 && n<=3.4028234663852886e38,key,"out of float32 range");
-    return n==0 ? 0.0f : static_cast<float>(n);
 }
 
 uint32_t bits(float value)
@@ -147,7 +113,7 @@ bool storeEvent(nanodbc::connection& c, Target target,const json& e,const std::s
 {
     valid(e.is_object(),"events","expected event object");
     auto type=integer(e,"event_type",9);
-    auto time=localTime(e);
+    auto time=calendarTime(req_str(e,"device_time",19),"device_time");
     auto lat=coordinate(e,true),lon=coordinate(e,false);
     valid(bool(lat.degrees)==bool(lon.degrees),"lon_raw","incomplete GPS pair");
     auto der=reading(e,"der"),dose=reading(e,"dose");

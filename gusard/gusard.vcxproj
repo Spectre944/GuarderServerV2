@@ -161,6 +161,8 @@
     <ClCompile Include="users.cpp" />
     <ClCompile Include="devices.cpp" />
     <ClCompile Include="events.cpp" />
+    <ClCompile Include="measurements.cpp" />
+    <ClInclude Include="upload_fields.h" />
     <ClCompile Include="sessions.cpp" />
     <ClCompile Include="routes.cpp" />
     <ClCompile Include="civet\civetweb.c" />

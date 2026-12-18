@@ -4,6 +4,7 @@ import os
 import re
 import json
 import subprocess
+import time
 import sys
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -229,6 +230,42 @@ phone = call("/api/user/login", dict(login="ivanenko", password="NewCustoms1", c
 attach = call("/api/session/attach", dict(token=phone, serial="2100009"))[1]
 check("attach issued device", attach["session_token"] == opened["session_token"])
 check("attach free device", st("/api/session/attach", dict(token=phone, serial="2100005")) == -17)
+measure = "/api/measurements/upload"
+def point(i):
+    return dict(timestamp=(datetime(2026, 12, 14, 1) + timedelta(seconds=i)).isoformat() + "Z",
+                lat=49.8412, lon=-24.0315, der=0.18, dose=12.5, acc_time=4294967295,
+                battery_percent=100, alarm_triggered=255, state=255, units=0, rad_type=0)
+
+def series(*items):
+    return dict(token=phone, session_id=attach["session_id"],
+                session_token=attach["session_token"], measurements=list(items))
+
+one = series(point(0))
+check("measurement admin", st(measure, dict(one, token=ADM)) == -3)
+check("measurement wrong secret", st(measure, dict(one, session_token="wrong")) == -15)
+check("measurement empty", st(measure, series()) == -16)
+check("measurement oversized", st(measure, series(*([point(0)]*501))) == -21)
+for key, value in [("lat", None), ("lon", 181), ("battery_percent", 101), ("der", -1),
+                   ("timestamp", "2026-02-29T01:00:00Z"), ("timestamp", "2026-12-14T01:00:00"),
+                   ("state", 256), ("acc_time", 4294967296), ("dose", "0.1")]:
+    check("invalid measurement " + key, st(measure, series(point(0), dict(point(1), **{key:value}))) == -16)
+with ThreadPoolExecutor(4) as pool:
+    receipts = list(pool.map(lambda _: call(measure, one)[1], range(4)))
+check("measurement concurrent retries", sorted(r.get("accepted", -1) for r in receipts)==[0,0,0,1], receipts)
+check("measurement same second", call(measure, series(point(0), point(1), dict(point(1), der=5)))[1]
+      == dict(status=0, accepted=1, duplicate_count=2))
+batch = series(*(dict(point(i), lat=None, lon=None) for i in range(2,502)))
+check("measurement 500 offline points", call(measure, batch)[1] == dict(status=0, accepted=500, duplicate_count=0))
+for _ in range(30):
+    if sql("SELECT COUNT(*) FROM measurements") == "502":
+        break
+    time.sleep(.15)
+check("measurement committed retry", call(measure, batch)[1] == dict(status=0, accepted=0, duplicate_count=500))
+check("measurement values", sql("SELECT COUNT(*) FROM measurements WHERE acc_time=4294967295 AND state=255 "
+      "AND alarm_triggered=255 AND battery_percent=100 AND lat IS NULL AND lon IS NULL")=="500")
+check("measurement UTC and GPS", sql("SELECT COUNT(*) FROM measurements WHERE timestamp='2026-12-14 01:00:01' "
+      "AND lat=49.8412 AND lon=-24.0315 AND DER<1")=="1")
+
 upload = "/api/events/upload"
 def sample(i):
     return dict(event_type=5, device_time=(datetime(2026,12,14,1)+timedelta(seconds=i)).isoformat(),
@@ -278,6 +315,7 @@ for _ in range(2):
     check("force idempotent", call("/api/session/force_close", force)[1]["session_status"] == "force_closed")
 check("force audited once", sql("SELECT COUNT(*) FROM audit_log WHERE action='session.force_close'") == "1")
 check("force preserves flash", device_status(serial="2100009")["flash_rescue_required"])
+check("measurement closed", st(measure, series(point(999))) == -14)
 check("closed upload", send(dict(packet(1),events=[sample(2000)]))["uploaded_count"]==1)
 sql(f"UPDATE sessions SET end_time=UTC_TIMESTAMP()-INTERVAL 25 HOUR WHERE id={ref['session_id']}")
 check("expired phone", st(upload,bt)==-14)
@@ -286,6 +324,10 @@ new_id = call("/api/session/open", issue)[1]["session_id"]
 call("/api/session/force_close", force)
 check("stale close leaves new issue active", device_status(serial="2100009")["active_session"]["session_id"] == new_id)
 secret = call("/api/session/attach", dict(token=phone,serial="2100009"))[1]["session_token"]
+second_session = dict(one, session_id=new_id, session_token=secret)
+check("measurement same UTC second in next session",
+      call(measure, second_session)[1] == dict(status=0, accepted=1, duplicate_count=0))
+check("measurement previous secret", st(measure, dict(one, session_id=new_id)) == -15)
 rescue = dict(packet(1), session_id=new_id, session_token=secret, rescue_session_id=ref["session_id"], events=[sample(3000)])
 check("rescue accepted", send(rescue)["uploaded_count"]==1)
 check("rescue target", sql("SELECT session_id FROM upload_packages WHERE package_id='%s'" % rescue["package_id"])==str(ref["session_id"]))
@@ -296,6 +338,12 @@ check("invalid UUID", st(upload,dict(usb,package_id="x"*36))==-16)
 check("500 USB", send(packet(500,True))["duplicate_count"]==113)
 end_ref = dict(ref, session_id=new_id)
 ended = call("/api/session/end", end_ref)[1]
+for _ in range(30):
+    if sql(f"SELECT COUNT(*) FROM measurements WHERE session_id={new_id}") == "1":
+        break
+    time.sleep(.15)
+check("measurement retained across close", sql("SELECT COUNT(DISTINCT session_id) FROM measurements "
+      "WHERE timestamp='2026-12-14 01:00:00'") == "2")
 check("end idempotent", ended["session_status"] == "closed" and ended == call("/api/session/end", end_ref)[1])
 check("confirm erase", st("/api/session/flash_cleared", end_ref) == 0)
 

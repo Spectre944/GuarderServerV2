@@ -207,7 +207,12 @@ int main(int argc, char* argv[])
         auto& c = lease.conn();
         auto r = nanodbc::execute(c, "SELECT MAX(version) FROM schema_version");
         r.next();
-        applog::info("database schema version " + std::to_string(r.get<int>(0, 0)));
+        const int version = r.get<int>(0, 0);
+        applog::info("database schema version " + std::to_string(version));
+        if (version < 3) {
+            applog::error("apply database migrations through db/003_measurements.sql before starting");
+            return 1;
+        }
         // Проверка кодировки: буква «Ї» в UTF-8 должна дойти до MySQL одним символом.
         // Иначе драйвер ODBC перекодирует строки (нужен ANSI-драйвер с CHARSET=utf8mb4).
         auto enc = Query(c, "SELECT CHAR_LENGTH(?)").s(std::string("\xD0\x87")).run();
@@ -294,12 +299,15 @@ int main(int argc, char* argv[])
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+    std::thread writer(run_measurement_writer);
     std::thread maint(maintenance_loop);
     while (!g_stop)
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
     applog::info("stopping");
     mg_stop(ctx);
+    stop_measurement_writer();
+    writer.join();
     maint.join();
     mg_exit_library();
     return 0;

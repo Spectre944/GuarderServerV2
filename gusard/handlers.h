@@ -25,6 +25,9 @@ json h_session_end(Request& r);
 json h_session_force_close(Request& r);
 json h_session_flash_cleared(Request& r);
 json h_events_upload(Request& r);
+json h_measurements_upload(Request& r);
+void run_measurement_writer();
+void stop_measurement_writer();
 json h_session_attach(Request& r);
 json h_session_list(Request& r);
 
